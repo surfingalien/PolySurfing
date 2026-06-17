@@ -1,0 +1,137 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Market {
+  id             String   @id @default(cuid())
+  conditionId    String   @unique
+  question       String
+  description    String
+  slug           String
+  endDate        DateTime?
+  category       String   @default("General")
+  active         Boolean  @default(true)
+  outcomes       String   // JSON string: ["Yes", "No"]
+  outcomePrices  String   // JSON string: [0.65, 0.35] - current prices
+  volume         Float    @default(0)
+  liquidity      Float    @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  analyses        Analysis[]
+  trades          Trade[]
+  priceHistory    PriceHistory[]
+  strategySignals StrategySignal[]
+}
+
+model Analysis {
+  id             String   @id @default(cuid())
+  marketId       String
+  market         Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  estimatedProb  Float
+  confidence     Float
+  reasoning      String
+  recommendation String   // "BUY_YES", "BUY_NO", "PASS", "SELL"
+  edgeScore      Float
+  kellyFraction  Float
+  suggestedStake Float
+  modelType      String   @default("llm") // "llm", "statistical", "sentiment", "combined"
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+}
+
+model Trade {
+  id         String    @id @default(cuid())
+  marketId   String
+  market     Market    @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  analysisId String?
+  side       String    // "BUY_YES", "BUY_NO", "SELL"
+  outcome    String    // "Yes" or "No"
+  amount     Float
+  price      Float
+  shares     Float
+  status     String    @default("suggested")
+  pnl        Float?
+  executedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model BotConfig {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  type      String
+  title     String
+  message   String
+  marketId  String?
+  metadata  String?
+  createdAt DateTime @default(now())
+}
+
+// --- NEW MODELS FOR MULTI-STRATEGY + BRAIN ---
+
+model PriceHistory {
+  id        String   @id @default(cuid())
+  marketId  String
+  market    Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  yesPrice  Float    // YES price at this snapshot
+  noPrice   Float    // NO price at this snapshot
+  volume    Float    // Volume at this snapshot
+  liquidity Float    // Liquidity at this snapshot
+  source    String   @default("scan") // "scan", "manual", "websocket"
+  createdAt DateTime @default(now())
+}
+
+model StrategySignal {
+  id              String   @id @default(cuid())
+  marketId        String
+  market          Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  strategy        String   // "statistical_arb", "odds_momentum", "sentiment", "llm", "combined"
+  signalType      String   // "BUY_YES", "BUY_NO", "PASS", "STRONG_BUY_YES", "STRONG_BUY_NO"
+  strength        Float    // 0-1 how strong the signal is
+  estimatedProb   Float    // Strategy's probability estimate
+  edgeScore       Float    // Estimated edge
+  reasoning       String   // Why this signal was generated
+  metadata        String?  // JSON for strategy-specific data
+  createdAt       DateTime @default(now())
+}
+
+model PredictionRecord {
+  id              String   @id @default(cuid())
+  marketId        String
+  strategy        String   // Which strategy made this prediction
+  predictedProb   Float    // The probability that was predicted
+  marketPriceAt   Float    // Market price at prediction time
+  actualOutcome   String?  // "YES", "NO", null if unresolved
+  resolved        Boolean  @default(false)
+  brierScore      Float?   // Brier score once resolved (lower = better)
+  edgeAtPrediction Float   // Edge at time of prediction
+  createdAt       DateTime @default(now())
+  resolvedAt      DateTime?
+}
+
+model BrainState {
+  id                    String   @id @default(cuid())
+  strategy              String   @unique // "statistical_arb", "odds_momentum", "sentiment", "llm"
+  weight                Float    @default(0.25) // Current weight in ensemble (0-1)
+  totalPredictions      Int      @default(0)
+  correctPredictions    Int      @default(0)
+  avgBrierScore         Float    @default(0.5) // Lower is better
+  lastCalibration       Float    @default(1.0) // 1.0 = perfectly calibrated
+  recentAccuracy        Float    @default(0.5) // Rolling accuracy of last 20 predictions
+  performanceTrend      String   @default("stable") // "improving", "stable", "declining"
+  adjustmentHistory     String   @default("[]") // JSON array of weight adjustments
+  updatedAt             DateTime @updatedAt
+}
